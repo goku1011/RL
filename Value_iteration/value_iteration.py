@@ -183,37 +183,21 @@ while True:
     Q_new = np.copy(Q)
     delta = 0
     for r,c in states:
-        moves = {
-            'up': [(-1, 0, 0.8), (0, -1, 0.1), (0, 1, 0.1)],
-            'down': [(1, 0, 0.8), (0, -1, 0.1), (0, 1, 0.1)],
-            'left': [(0, -1, 0.8), (-1, 0, 0.1), (1, 0, 0.1)],
-            'right': [(0, 1, 0.8), (-1, 0, 0.1), (1, 0, 0.1)]
-        }
+
+        slip_probabilities = {
+                    'up': [(-1, 0, 0.8), (0, -1, 0.1), (0, 1, 0.1)],
+                    'down': [(1, 0, 0.8), (0, 1, 0.1), (0, -1, 0.1)],
+                    'left': [(0, -1, 0.8), (1, 0, 0.1), (-1, 0, 0.1)],
+                    'right': [(0, 1, 0.8), (-1, 0, 0.1), (1, 0, 0.1)]
+                }
 
         values = {}
-        for move, transitions in moves.items():
-
-            q_value = 0
+        for move, transitions in slip_probabilities.items():
+            Q_value = 0
             for dr, dc, p in transitions:
-
                 next_state = (r + dr, c + dc)
-
-                if not is_valid(next_state):
-                    next_state = (r, c)
-
-                reward = get_reward(next_state)
-
-                if next_state == goal or next_state in cliffs:
-                    future_value = 0
-                else:
-                    nr, nc = next_state
-                    future_value = np.max(Q[nr, nc])
-
-                q_value += p * (
-                    reward + gamma * future_value
-                )
-
-            values[move] = q_value
+                Q_value += p * (get_reward(next_state) + gamma * np.max (Q[r + dr, c + dc] if is_valid(next_state) else Q[r, c]) )
+            values[move] = Q_value
 
         for action, value in values.items():
             idx = actions[action]
