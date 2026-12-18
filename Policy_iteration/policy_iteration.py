@@ -29,10 +29,10 @@ for r, c in walls:
     grid[r, c] = None
 
 # Start and goal
-start = (3, 1)
-goal = (3, 9)
+start = (5, 9)
+goal = (2, 4)
 
-'''
+
 # Create numerical visualization grid
 visual_grid = np.zeros((7, 10))
 
@@ -82,7 +82,7 @@ ax.set_yticks([])
 plt.title("Grid World Environment")
 plt.savefig("grid_world.png", dpi=300, bbox_inches="tight")
 plt.close()
-'''
+
 
 
 
@@ -207,7 +207,7 @@ while True:
 
 
 
-'''
+
 ## Plotting the policy on the grid world
 # Map policy actions to arrow symbols
 arrows = {
@@ -264,4 +264,3 @@ ax.invert_yaxis()
 
 plt.savefig("grid_policy.png", dpi=300, bbox_inches="tight")
 plt.close()
-'''
