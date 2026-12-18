@@ -144,7 +144,7 @@ goal = (3, 9)
 
 def is_valid(position):
     r, c = position
-    if r < 0 or r >= 7 or c < 0 or c >= 10:
+    if r < 0 or r >= rows or c < 0 or c >= cols:
         return False
     if grid[r, c] is None:
         return False

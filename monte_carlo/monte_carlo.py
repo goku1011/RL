@@ -1,8 +1,6 @@
 import numpy as np
-import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap
 
-# Create a 7x10 map
+# Create a 3x4 map
 grid = np.zeros((3, 4), dtype=object)
 
 rows, cols = 3, 4
