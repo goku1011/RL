@@ -34,7 +34,7 @@ Q = np.zeros((rows, cols, 4))
 
 def choose_action(state, Q, epsilon):
     if np.random.random() < epsilon:
-        return np.random.choice(list(actions.values()))
+        return np.random.randint(len(actions))
     return np.argmax(Q[state[0], state[1]])
 
 def get_reward(state):
@@ -76,13 +76,15 @@ def step(state, action):
 
 episodes = 50000
 episode_rewards = []
+max_steps = 50
 
 for episode in range(episodes):
     state = start
     action = choose_action(state, Q, epsilon)
     total_reward = 0
+    step_num = 0
 
-    while True:
+    while step_num < max_steps:
 
         next_state, reward, terminated = step(state, list(actions.keys())[action])
 
@@ -95,15 +97,14 @@ for episode in range(episodes):
             )
             break
 
-        next_action = choose_action(next_state, Q, epsilon)
-
-        target = reward + gamma*Q[next_state[0], next_state[1], next_action]
+        target = reward + gamma*np.max(Q[next_state[0], next_state[1]])
 
         Q[state[0], state[1], action] += alpha * \
             (target - Q[state[0], state[1], action])
 
         state = next_state
-        action = next_action
+        action = choose_action(next_state, Q, epsilon)
+        step_num += 1
         
     episode_rewards.append(total_reward)
 
