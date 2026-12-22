@@ -3,13 +3,17 @@ import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
 
+GAMMA = 0.99
+SHAPING_FACTOR = 0.3
 
 class GridWorldEnv(gym.Env):
 
     def __init__(
         self,
         grid_size=5,
-        max_steps=100
+        max_steps=256,
+        randomize=True,
+        pit_count=1
     ):
 
         super().__init__()
@@ -17,37 +21,33 @@ class GridWorldEnv(gym.Env):
         self.grid_size = grid_size
         self.max_steps = max_steps
 
+        self.randomize = randomize
+        self.pit_count = self.np_random.integers(
+            0, pit_count
+        )
+
         # Fixed positions
         self.start = (0, 0)
-        self.goal = (4, 4)
+        self.goal = (grid_size - 1, grid_size - 1)
 
-        self.pits = [
-            (1, 1),
-            (2, 3),
-            (3, 1),
-            (0, 3)
-        ]
+        self.pits = []
 
-        # Four possible actions
         self.action_space = spaces.Discrete(4)
 
-        # Observation: flattened grid
         self.observation_space = spaces.Box(
-            low=0,
-            high=3,
-            shape=(grid_size * grid_size,),
+            low=-1.0,
+            high=3.0,
+            shape=(2 + 4 + 25 + 4,),
             dtype=np.float32
         )
 
-        # Action mapping
         self.action_to_direction = {
-            0: (-1, 0),  # Up
-            1: (1, 0),   # Down
-            2: (0, -1),  # Left
-            3: (0, 1)    # Right
+            0: (-1, 0),
+            1: (1, 0),
+            2: (0, -1),
+            3: (0, 1)
         }
 
-        # Rewards
         self.goal_reward = 10.0
         self.pit_reward = -10.0
         self.step_reward = -0.1
@@ -57,14 +57,66 @@ class GridWorldEnv(gym.Env):
         self.steps = 0
         self.episode_over = True
 
-    # --------------------------------
-    # RESET
-    # --------------------------------
 
     def reset(self, seed=None, options=None):
-
         super().reset(seed=seed)
 
+        if self.randomize:
+            self.start = (
+                self.np_random.integers(0, self.grid_size),
+                self.np_random.integers(0, self.grid_size)
+            )
+
+            while True:
+
+                goal = (
+                    self.np_random.integers(0, self.grid_size),
+                    self.np_random.integers(0, self.grid_size)
+                )
+
+                if goal != self.start:
+                    self.goal = goal
+                    break
+
+            available_cells = [
+                (r, c)
+                for r in range(self.grid_size)
+                for c in range(self.grid_size)
+                if (r, c) != self.start
+                and (r, c) != self.goal
+            ]
+
+            count = min(
+                self.pit_count,
+                len(available_cells)
+            )
+
+            indices = self.np_random.choice(
+                len(available_cells),
+                size=count,
+                replace=False
+            )
+
+            self.pits = [
+                available_cells[i]
+                for i in indices
+            ]
+
+        else:
+
+            self.start = (0, 0)
+            self.goal = (
+                self.grid_size - 1,
+                self.grid_size - 1
+            )
+
+            self.pits = [
+                (1, 1),
+                (2, 3),
+                (3, 1),
+                (0, 3)
+            ]
+        
         self.agent_position = self.start
 
         self.steps = 0
@@ -73,14 +125,22 @@ class GridWorldEnv(gym.Env):
         observation = self._get_observation()
 
         info = {
-            "position": self.agent_position
+            "position": self.agent_position,
+            "start": self.start,
+            "goal": self.goal,
+            "pits": self.pits
         }
 
         return observation, info
 
-    # --------------------------------
-    # STEP
-    # --------------------------------
+
+    def distance_to_goal(self, position):
+
+        return (
+            abs(position[0] - self.goal[0]) +
+            abs(position[1] - self.goal[1])
+        )
+
 
     def step(self, action):
 
@@ -94,18 +154,15 @@ class GridWorldEnv(gym.Env):
 
         self.steps += 1
 
-        # Current position
         row, col = self.agent_position
 
-        # Movement direction
+        old_distance = self.distance_to_goal((row, col))
+
         dr, dc = self.action_to_direction[action]
 
         new_row = row + dr
         new_col = col + dc
 
-        reward = self.step_reward
-
-        # Check grid boundaries
         hit_wall = (
             new_row < 0 or
             new_row >= self.grid_size or
@@ -114,33 +171,32 @@ class GridWorldEnv(gym.Env):
         )
 
         if hit_wall:
-
-            # Stay at current position
-            reward = self.wall_reward
-
+            self.agent_position = (row, col)
         else:
-
-            # Update agent position
             self.agent_position = (
                 new_row,
                 new_col
             )
+        
+        new_distance = self.distance_to_goal(self.agent_position)
+        shaping_reward = SHAPING_FACTOR *(
+            GAMMA * (-new_distance) - (-old_distance)
+        )
 
-        # Check goal
+        reward = self.step_reward + shaping_reward
+
+        if hit_wall:
+            reward = self.wall_reward
+
         terminated = False
 
         if self.agent_position == self.goal:
-
             reward = self.goal_reward
             terminated = True
-
-        # Check pit
         elif self.agent_position in self.pits:
-
             reward = self.pit_reward
             terminated = True
 
-        # Check time limit
         truncated = (
             self.steps >= self.max_steps
             and not terminated
@@ -148,7 +204,6 @@ class GridWorldEnv(gym.Env):
 
         self.episode_over = terminated or truncated
 
-        # Generate observation
         observation = self._get_observation()
 
         info = {
@@ -166,63 +221,67 @@ class GridWorldEnv(gym.Env):
             info
         )
 
-    # --------------------------------
-    # OBSERVATION
-    # --------------------------------
 
     def _get_observation(self):
 
-        grid = np.zeros(
-            (self.grid_size, self.grid_size),
-            dtype=np.float32
-        )
-
-        # Pits
-        for row, col in self.pits:
-            grid[row, col] = 2
-
-        # Goal
-        row, col = self.goal
-        grid[row, col] = 3
-
-        # Agent (overrides cell marker)
         row, col = self.agent_position
-        grid[row, col] = 1
+        goal_row, goal_col = self.goal
 
-        return grid.flatten()
+        N = self.grid_size
 
-    # --------------------------------
-    # RENDER
-    # --------------------------------
+        goal_relative = np.array([
+            (goal_row - row) / N,
+            (goal_col - col) / N
+        ], dtype=np.float32)
 
-    def render(self):
+        wall_distances = np.array([
+            row / N,
+            (N - 1 - row) / N,
+            col / N,
+            (N - 1 - col) / N
+        ], dtype=np.float32)
 
-        grid = np.zeros(
-            (self.grid_size, self.grid_size),
-            dtype=int
-        )
+        local = np.zeros((5, 5), dtype=np.float32)
 
-        for row, col in self.pits:
-            grid[row, col] = 2
+        for i in range(-2, 3):
+            for j in range(-2, 3):
 
-        row, col = self.goal
-        grid[row, col] = 3
+                r = row + i
+                c = col + j
 
-        row, col = self.agent_position
-        grid[row, col] = 1
+                if not (0 <= r < N and 0 <= c < N):
+                    local[i + 2, j + 2] = 3
 
-        symbols = {
-            0: ".",
-            1: "A",
-            2: "P",
-            3: "G"
-        }
+                elif (r, c) in self.pits:
+                    local[i + 2, j + 2] = 1
 
-        print("\n")
+                elif (r, c) == self.goal:
+                    local[i + 2, j + 2] = 2
 
-        for row in grid:
-            print(
-                " ".join(symbols[x] for x in row)
+        if self.pits:
+
+            nearest_pit = min(
+                self.pits,
+                key=lambda p: abs(p[0] - row) +
+                            abs(p[1] - col)
             )
 
-        print()
+            pit_relative = np.array([
+                (nearest_pit[0] - row) / N,
+                (nearest_pit[1] - col) / N,
+                (abs(nearest_pit[0] - row) +
+                abs(nearest_pit[1] - col)) / (2 * N),
+                1.0
+            ], dtype=np.float32)
+
+        else:
+            pit_relative = np.zeros(4, dtype=np.float32)
+
+        observation = np.concatenate([
+            goal_relative,
+            wall_distances,
+            local.flatten(),
+            pit_relative
+        ])
+
+        return observation.astype(np.float32)

@@ -1,30 +1,21 @@
 from environment import GridWorldEnv
 from network import ActorCritic
-from ppo import calculate_ppo_loss, calculate_gae
-import torch
+from ppo import calculate_ppo_loss, calculate_gae, collect_rollout
 import numpy as np
 
-env = GridWorldEnv(
-    grid_size=10,
-    max_steps=256
-)
+import torch
 
-state_dim = env.observation_space.shape[0]
-action_dim = env.action_space.n
+if torch.cuda.is_available():
+    device = torch.device("cuda")
+elif torch.backends.mps.is_available():
+    device = torch.device("mps")
+else:
+    device = torch.device("cpu")
 
-agent = ActorCritic(
-    state_dim=state_dim,
-    action_dim=action_dim
-)
-
-optimizer = torch.optim.Adam(
-    agent.parameters(),
-    lr=3e-4
-)
 
 # Hyperparameters
-TOTAL_ITERATIONS = 100
-ROLLOUT_STEPS = 256
+TOTAL_ITERATIONS = 300
+ROLLOUT_STEPS = 2048
 EPOCHS = 4
 BATCH_SIZE = 64
 
@@ -33,97 +24,97 @@ GAE_LAMBDA = 0.95
 CLIP_EPS = 0.2
 
 
+env = GridWorldEnv(
+    grid_size=10,
+    max_steps=256,
+    randomize=True,
+    pit_count=10
+)
 
-def collect_rollout(env, agent, steps=256):
+state_dim = env.observation_space.shape[0]
+action_dim = env.action_space.n
 
-    buffer = {
-        "states": [],
-        "actions": [],
-        "rewards": [],
-        "values": [],
-        "log_probs": [],
-        "terminated": [],
-        "truncated": []
-    }
+agent = ActorCritic(
+    state_dim=state_dim,
+    action_dim=action_dim
+).to(device)
 
-    state, info = env.reset()
+optimizer = torch.optim.Adam(
+    agent.parameters(),
+    lr=3e-4
+)
 
-    for _ in range(steps):
 
-        state_tensor = torch.tensor(
-            state, dtype=torch.float32
-        )
+print("Selected device:", device)
 
-        with torch.no_grad():
-            action, log_prob, value = agent.get_action(
-                state_tensor
-            )
-
-        next_state, reward, terminated, truncated, info = (
-            env.step(action.item())
-        )
-
-        buffer["states"].append(state)
-        buffer["actions"].append(action.item())
-        buffer["rewards"].append(reward)
-        buffer["values"].append(value.item())
-        buffer["log_probs"].append(log_prob.item())
-        buffer["terminated"].append(terminated)
-        buffer["truncated"].append(truncated)
-
-        state = next_state
-
-        if terminated or truncated:
-            state, info = env.reset()
-
-    with torch.no_grad():
-        _, last_value = agent.forward(
-            torch.tensor(state, dtype=torch.float32)
-        )
-
-    buffer["last_value"] = last_value.item()
-
-    return buffer
-
+if device.type == "cuda":
+    print("GPU:", torch.cuda.get_device_name(0))
 
 
 
 for iteration in range(TOTAL_ITERATIONS):
 
     buffer = collect_rollout(
-        env, agent, ROLLOUT_STEPS
+        env,
+        agent,
+        steps=ROLLOUT_STEPS,
+        device=device
+    )
+
+    success_count = sum(buffer["success"])
+    terminated_count = sum(buffer["terminated"])
+    truncated_count = sum(buffer["truncated"])
+    episode_count = terminated_count + truncated_count
+    success_rate = (
+        100 * success_count / episode_count
+        if episode_count > 0 else 0
+    )
+
+
+    print(
+        f"Iteration {iteration} | "
+        f"Episodes: {episode_count} | "
+        f"Success: {success_count} ({success_rate:.1f}%) | "
+        f"Terminated: {terminated_count} | "
+        f"Truncated: {truncated_count}"
     )
 
     advantages, returns = calculate_gae(
         buffer["rewards"],
         buffer["values"],
+        buffer["next_values"],
         buffer["terminated"],
-        buffer["last_value"],
+        buffer["truncated"],
         GAMMA,
         GAE_LAMBDA
     )
-
+    
     states = torch.tensor(
         np.array(buffer["states"]),
-        dtype=torch.float32
+        dtype=torch.float32,
+        device=device
     )
 
     actions = torch.tensor(
         buffer["actions"],
-        dtype=torch.long
+        dtype=torch.long,
+        device=device
     )
 
     old_log_probs = torch.tensor(
         buffer["log_probs"],
-        dtype=torch.float32
+        dtype=torch.float32,
+        device=device
     )
 
     advantages = torch.tensor(
-        advantages, dtype=torch.float32
+        advantages, dtype=torch.float32,
+        device=device
     )
 
     returns = torch.tensor(
-        returns, dtype=torch.float32
+        returns, dtype=torch.float32,
+        device=device
     )
 
     advantages = (
@@ -134,7 +125,7 @@ for iteration in range(TOTAL_ITERATIONS):
 
     for epoch in range(EPOCHS):
 
-        indices = torch.randperm(n)
+        indices = torch.randperm(n, device=device)
 
         for start in range(0, n, BATCH_SIZE):
 
@@ -163,13 +154,16 @@ for iteration in range(TOTAL_ITERATIONS):
 
             optimizer.step()
 
-    print(
-        f"Iteration {iteration} | "
-        f"Loss: {loss.item():.4f}"
-    )
+    # print(
+    #     f"Iteration {iteration} | "
+    #     f"Loss: {loss.item():.4f}"
+    # )
 
 torch.save(
-    agent.state_dict(),
+    {
+        key: value.cpu()
+        for key, value in agent.state_dict().items()
+    },
     "ppo_model.pth"
 )
 print("Model saved successfully!")

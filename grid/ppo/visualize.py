@@ -213,13 +213,18 @@ if __name__ == "__main__":
     )
 
     env = GridWorldEnv(
-        grid_size=5,
-        max_steps=100
+        grid_size=10,
+        max_steps=256,
+        randomize=True,
+        pit_count=7
     )
 
+    state_dim = env.observation_space.shape[0]
+    action_dim = env.action_space.n
+
     agent = ActorCritic(
-        state_dim=25,
-        action_dim=4
+        state_dim=state_dim,
+        action_dim=action_dim
     ).to(device)
 
     checkpoint = torch.load(

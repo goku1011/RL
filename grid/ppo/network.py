@@ -7,18 +7,32 @@ class ActorCritic(nn.Module):
         super().__init__()
         self.shared = nn.Sequential(
             nn.Linear(state_dim, 128),
+            nn.LayerNorm(128),
             nn.ReLU(),
+
             nn.Linear(128, 128),
+            nn.LayerNorm(128),
             nn.ReLU()
         )
-        self.actor = nn.Linear(128, 4)
-        self.critic = nn.Linear(128, 1)
 
-    def forward(self, state):
-        features = self.shared(state)
+        self.actor = nn.Sequential(
+            nn.Linear(128, 64),
+            nn.ReLU(),
+            nn.Linear(64, action_dim)
+        )
+
+        self.critic = nn.Sequential(
+            nn.Linear(128, 64),
+            nn.ReLU(),
+            nn.Linear(64, 1)
+        )
+
+    def forward(self, x):
+        features = self.shared(x)
 
         logits = self.actor(features)
-        value = self.critic(features).squeeze(-1)
+        value = self.critic(features)
+
         return logits, value
 
     def get_action(self, state):

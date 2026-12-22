@@ -53,38 +53,112 @@ def calculate_ppo_loss(
 def calculate_gae(
     rewards,
     values,
+    next_values,
     terminated,
-    last_value,
-    gamma=0.99,
-    lam=0.95
+    truncated,
+    gamma,
+    gae_lambda
 ):
 
-    advantages = np.zeros(len(rewards))
+    advantages = np.zeros(len(rewards), dtype=np.float32)
+
     gae = 0.0
 
     for t in reversed(range(len(rewards))):
 
-        if t == len(rewards) - 1:
-            next_value = last_value
-            next_nonterminal = 1.0 - terminated[t]
-        else:
-            next_value = values[t + 1]
-            next_nonterminal = 1.0 - terminated[t]
-
+        # Bootstrap unless genuinely terminated
         delta = (
             rewards[t]
-            + gamma * next_value * next_nonterminal
+            + gamma * next_values[t] * (1 - terminated[t])
             - values[t]
         )
 
+        # Stop GAE recursion at either episode boundary
+        episode_end = terminated[t] or truncated[t]
+
         gae = (
             delta
-            + gamma * lam * next_nonterminal * gae
+            + gamma * gae_lambda
+            * (1 - episode_end)
+            * gae
         )
 
         advantages[t] = gae
 
-    returns = advantages + values
+    returns = advantages + np.asarray(values)
 
     return advantages, returns
 
+
+# Collect episodes
+def collect_rollout(env,
+        agent,
+        steps=256,
+        device="cpu"
+    ):
+
+    buffer = {
+        "states": [],
+        "actions": [],
+        "rewards": [],
+        "values": [],
+        "next_values": [],
+        "log_probs": [],
+        "terminated": [],
+        "truncated": [],
+        "success": []
+    }
+
+    state, info = env.reset()
+
+    for _ in range(steps):
+
+        state_tensor = torch.as_tensor(
+            state,
+            dtype=torch.float32,
+            device=device
+        )
+
+        with torch.no_grad():
+            action, log_prob, value = agent.get_action(
+                state_tensor
+            )
+
+        next_state, reward, terminated, truncated, info = (
+            env.step(action.item())
+        )
+
+        next_tensor = torch.as_tensor(
+            next_state,
+            dtype=torch.float32,
+            device=device
+        )
+
+        with torch.no_grad():
+
+            if terminated:
+                next_value = 0.0
+
+            else:
+                _, next_value_tensor = agent.forward(
+                    next_tensor
+                )
+
+                next_value = next_value_tensor.item()
+
+        buffer["states"].append(state)
+        buffer["actions"].append(action.item())
+        buffer["rewards"].append(reward)
+        buffer["values"].append(value.item())
+        buffer["next_values"].append(next_value)
+        buffer["log_probs"].append(log_prob.item())
+        buffer["terminated"].append(terminated)
+        buffer["truncated"].append(truncated)
+        buffer["success"].append(info["success"])
+
+        state = next_state
+
+        if terminated or truncated:
+            state, info = env.reset()
+
+    return buffer
