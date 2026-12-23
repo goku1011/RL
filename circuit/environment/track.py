@@ -1,7 +1,7 @@
 import pygame
 import math
 
-from .config import SCREEN_WIDTH, SCREEN_HEIGHT
+from config import SCREEN_WIDTH, SCREEN_HEIGHT
 
 
 class Track:

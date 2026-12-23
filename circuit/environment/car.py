@@ -1,7 +1,7 @@
 import pygame
 import math
 
-from .config import *
+from config import *
 
 
 class Car:

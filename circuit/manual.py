@@ -1,9 +1,9 @@
 import pygame
 import math
 
-from simulator.config import *
-from simulator.car import Car
-from simulator.track import Track
+from config import *
+from environment.car import Car
+from environment.track import Track
 
 
 pygame.init()

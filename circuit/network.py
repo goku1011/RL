@@ -2,6 +2,9 @@ import torch
 import torch.nn as nn
 from torch.distributions import Normal
 
+ACTION_LOW = [-1, 0, 0]
+ACTION_HIGH = [1, 1, 1]
+
 
 class Actor(nn.Module):
     def __init__(self, state_dim, action_dim):
@@ -26,8 +29,40 @@ class Actor(nn.Module):
         std = self.log_std.exp().expand_as(mean)
         return Normal(mean, std)
 
-    def get_action(self):
-        return
+    def get_action(self, state):
+        distribution = self.forward(state)
+
+        # Original Gaussian sample
+        u = distribution.sample()
+
+        # Squash into [-1, 1]
+        y = torch.tanh(u)
+
+        # Scale to environment action bounds
+        actions = ACTION_LOW + (
+            (y + 1.0) / 2.0
+        ) * (ACTION_HIGH - ACTION_LOW)
+
+        # Joint Gaussian log probability
+        log_probs = distribution.log_prob(u).sum(dim=-1)
+
+        # Tanh correction
+        tanh_correction = torch.log(
+            1 - y.pow(2) + 1e-6
+        ).sum(dim=-1)
+
+        # Action scaling correction
+        scale_correction = torch.log(
+            (ACTION_HIGH - ACTION_LOW) / 2.0
+        ).sum(dim=-1)
+
+        log_probs = (
+            log_probs
+            - tanh_correction
+            - scale_correction
+        )
+
+        return actions, log_probs, u
 
 
 class Critic(nn.Module):
