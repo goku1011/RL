@@ -19,3 +19,8 @@ Running scripts -
 
 How to run - 
 Run train.py with required config changes; then run test_drive_visualize.py to see the trained MLP driving the agent
+
+
+Lessons during training - 
+- set ACCELERATE > BRAKE, the network initially learns with random values; so if braking is larger, the agent does not move; the agent has to move around to learn;
+- improvements in reward function, penalize when the agent accelerates & brakes at the same time;
