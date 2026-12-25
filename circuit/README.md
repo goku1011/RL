@@ -1,12 +1,12 @@
 Reinforcement learning PPO for simple road scenarios with straights, curves
 
 Code -
-/simulator/car.py - vehicle physics, bicycle model
-/simulator/environment.py - Gymnasium environment, modeling rewards, observation states
-/simulator/track.py - defining waypoints, road boundaries
-config.py - config parameters
-ppo.py - functions to calculate ppo loss, gae advantage and episode rollouts
-network.py - architecture for actor and critic, MLP
+- /simulator/car.py - vehicle physics, bicycle model
+- /simulator/environment.py - Gymnasium environment, modeling rewards, observation states
+- /simulator/track.py - defining waypoints, road boundaries
+- config.py - config parameters
+- ppo.py - functions to calculate ppo loss, gae advantage and episode rollouts
+- network.py - architecture for actor and critic, MLP
 
 
 Running scripts -
