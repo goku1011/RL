@@ -1,15 +1,22 @@
 import numpy as np
 
 # Screen settings
-SCREEN_WIDTH = 1600
-SCREEN_HEIGHT = 1100
+SCREEN_WIDTH = 1920*1.7
+SCREEN_HEIGHT = 1080*1.7
 FPS = 60
 
+# World settings
+WORLD_WIDTH = 1920*1.7
+WORLD_HEIGHT = 1080*1.7
+
 # Track settings
-TRACK_CENTER = (800, 550)
-TRACK_RADIUS_X = 500
-TRACK_RADIUS_Y = 300
-TRACK_WIDTH = 100
+TRACK_CENTER = (
+    WORLD_WIDTH // 2,
+    WORLD_HEIGHT // 2
+)
+TRACK_WIDTH = 120
+TRACK_RADIUS_X = 850
+TRACK_RADIUS_Y = 550
 
 # Car settings
 CAR_LENGTH = 30
@@ -17,9 +24,9 @@ CAR_WIDTH = 16
 WHEELBASE = 24
 
 # Vehicle physics
-MAX_SPEED = 350       # pixels per second
-ACCELERATION = 180
-BRAKING = 300
+MAX_SPEED = 400       # pixels per second
+ACCELERATION = 300
+BRAKING = 200
 
 MAX_STEERING_ANGLE = 0.55  # radians
 STEERING_SPEED = 2.5       # radians per second

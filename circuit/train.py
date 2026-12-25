@@ -2,28 +2,9 @@ import pygame
 import torch
 import numpy as np
 
-from config import (
-    SCREEN_WIDTH,
-    SCREEN_HEIGHT,
-    TRACK_WIDTH
-)
-from simulator.track import Track
-from simulator.car import RLCar
-
 from network import Actor, Critic
 from simulator.environment import RacingEnv
 from ppo import collect_rollout, calculate_gae, calculate_ppo_loss
-
-# pygame.init()
-# screen = pygame.display.set_mode(
-#     (SCREEN_WIDTH, SCREEN_HEIGHT)
-# )
-# pygame.display.set_caption(
-#     "Car Driving Simulator - RL Project"
-# )
-# clock = pygame.time.Clock()
-# font = pygame.font.SysFont("Arial", 22)
-
 
 
 if torch.cuda.is_available():
@@ -63,9 +44,9 @@ critic_optimizer = torch.optim.Adam(
 
 
 # Hyperparameters
-TOTAL_ITERATIONS = 10
+TOTAL_ITERATIONS = 400
 ROLLOUT_LAPS = 4
-EPOCHS = 5
+EPOCHS = 8
 BATCH_SIZE = 128
 
 GAMMA = 0.99
@@ -73,8 +54,8 @@ GAE_LAMBDA = 0.95
 CLIP_EPS = 0.2
 
 
-CIRCUITS_PER_ROLLOUT = 8
-AVERAGE_POINTS_PER_LAP = 400
+CIRCUITS_PER_ROLLOUT = 4
+AVERAGE_POINTS_PER_LAP = 256
 AVERAGE_STEPS_PER_POINT = 1.0
 
 ROLLOUT_STEPS = int(
@@ -82,9 +63,6 @@ ROLLOUT_STEPS = int(
     * AVERAGE_POINTS_PER_LAP
     * AVERAGE_STEPS_PER_POINT
 )
-
-reward_history = []
-success_history = []
 
 for iteration in range(TOTAL_ITERATIONS):
 
@@ -107,13 +85,10 @@ for iteration in range(TOTAL_ITERATIONS):
 
     average_reward = np.mean(buffer["rewards"])
 
-    reward_history.append(average_reward)
-    success_history.append(success_rate)
-
     print(
-        f"Iteration {iteration} | "
-        f"Average Reward: {average_reward:.2f} | "
-        f"Success Rate: {success_rate:.1f}%"
+        f"Iteration: {iteration} | "
+        f"Mean reward: {average_reward:.6f} | "
+        f"Success: {success_rate}"
     )
 
     advantages, returns = calculate_gae(
@@ -194,6 +169,7 @@ for iteration in range(TOTAL_ITERATIONS):
                 critic.parameters(), 0.5
             )
             critic_optimizer.step()
+
 
 torch.save(
     {

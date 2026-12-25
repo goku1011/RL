@@ -106,6 +106,9 @@ class RLCar(Car):
         ) * math.tan(self.steering_angle)
 
         self.heading += yaw_rate * dt
+        self.heading = (
+            self.heading + math.pi
+        ) % (2 * math.pi) - math.pi
 
         self.x += (
             self.speed * math.cos(self.heading) * dt

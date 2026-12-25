@@ -142,10 +142,7 @@ def collect_rollout(
             state,
             dtype=torch.float32,
             device=device
-        )
-
-        if state_tensor.ndim == 1:
-            state_tensor = state_tensor.unsqueeze(0)
+        ).unsqueeze(0)
 
         with torch.no_grad():
             action, log_prob, u = actor.get_action(
@@ -154,30 +151,25 @@ def collect_rollout(
             value = critic(state_tensor)
 
         next_state, reward, terminated, truncated, info = (
-            env.step(action.detach().cpu().numpy())
+            env.step(action.squeeze(0).cpu().numpy())
         )
 
         next_tensor = torch.as_tensor(
             next_state,
             dtype=torch.float32,
             device=device
-        )
-
-        if next_tensor.ndim == 1:
-            next_tensor = next_tensor.unsqueeze(0)
+        ).unsqueeze(0)
 
         with torch.no_grad():
-
             if terminated:
                 next_value = 0.0
-
             else:
-                next_value = critic(next_tensor).item()
+                next_value = critic(next_tensor).squeeze(0).item()
 
         buffer["states"].append(state)
-        buffer["u"].append(u.detach())
+        buffer["u"].append(u.squeeze(0).detach().cpu())
         buffer["rewards"].append(reward)
-        buffer["values"].append(value.item())
+        buffer["values"].append(value.squeeze().item())
         buffer["next_values"].append(next_value)
         buffer["log_probs"].append(log_prob.item())
 

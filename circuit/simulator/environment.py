@@ -8,9 +8,6 @@ from simulator.car import RLCar
 from config import (
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
-    TRACK_CENTER,
-    TRACK_RADIUS_X,
-    TRACK_RADIUS_Y,
     TRACK_WIDTH,
     MAX_SPEED,
     MAX_STEERING_ANGLE
@@ -48,21 +45,21 @@ class RacingEnv(gym.Env):
         self.max_episode_steps = 3000
         self.previous_distance = 0.0
         self.lookahead_distance = 100.0
-        self.direction = 1
 
         # Generate circuit only once
-        self.generate_new_track()
+        # self.generate_new_track()
+
+    def _get_track_heading(self, index):
+
+        heading = self.track.get_heading_at(index)
+        return (heading + np.pi) % (2 * np.pi) - np.pi
 
     def reset(self, seed=None, options=None):
 
         super().reset(seed=seed)
 
         self.rng = self.np_random
-        # self.generate_new_track()
-
-        self.direction = int(
-            self.np_random.choice([-1, 1])
-        )
+        self.generate_new_track()
 
         self.start_index = 0
 
@@ -70,12 +67,7 @@ class RacingEnv(gym.Env):
             self.start_index
         ]
 
-        start_heading = self.track.get_heading_at(
-            self.start_index
-        )
-
-        if self.direction == -1:
-            start_heading += np.pi
+        start_heading = self.track.get_heading_at(self.start_index)
 
         start_heading = (
             start_heading + np.pi
@@ -97,7 +89,6 @@ class RacingEnv(gym.Env):
         observation = self._get_observation()
 
         info = {
-            "direction": self.direction,
             "track_points": len(self.track.centerline)
         }
 
@@ -150,9 +141,12 @@ class RacingEnv(gym.Env):
         n = len(self.track.centerline)
 
         # 4. Calculate direction-aware progress
+        # index_difference = (
+        #     current_index - self.previous_index + n // 2
+        # ) % n - n // 2
+
         index_difference = current_index - self.previous_index
 
-        # Handle crossing the start/finish point
         if index_difference > n / 2:
             index_difference -= n
 
@@ -161,7 +155,6 @@ class RacingEnv(gym.Env):
 
         progress = (
             index_difference
-            * self.direction
             * self.track.point_spacing
         )
 
@@ -181,17 +174,18 @@ class RacingEnv(gym.Env):
         # Reward forward progress
         reward += progress * 0.1
 
-        # Penalize excessive lateral deviation
         observation = self._get_observation()
 
+        # Penalize excessive lateral deviation
         lateral_error = abs(observation[2])
-
-        reward -= lateral_error * 0.02
+        reward -= 0.05 * lateral_error
 
         # Penalize heading error
         heading_error = abs(observation[1])
+        reward -= 0.05 * heading_error
 
-        reward -= heading_error * 0.02
+        # Simultaneous throttle and braking
+        reward -= 0.05 * min(throttle, brake)
 
         # 7. Episode termination
         terminated = False
@@ -218,14 +212,10 @@ class RacingEnv(gym.Env):
 
             truncated = True
 
-        # 8. Generate observation
-        observation = self._get_observation()
-
         info = {
             "progress": self.total_progress,
             "speed": self.car.speed,
             "on_track": on_track,
-            "direction": self.direction,
             "lap_completed": self.total_progress >= track_length,
             "success": self.total_progress >= track_length
         }
@@ -250,10 +240,7 @@ class RacingEnv(gym.Env):
         )
 
         # Track heading in driving direction
-        track_heading = self.track.get_heading_at(index)
-
-        if self.direction == -1:
-            track_heading += np.pi
+        track_heading = self._get_track_heading(index)
 
         # Heading error
         heading_error = (
@@ -278,7 +265,7 @@ class RacingEnv(gym.Env):
         )
 
         lookahead_index = (
-            index + self.direction * lookahead_steps
+            index + lookahead_steps
         ) % n
 
         target = self.track.centerline[lookahead_index]
@@ -305,21 +292,16 @@ class RacingEnv(gym.Env):
 
         # Curvature ahead
         future_index = (
-            index + self.direction * 2 * lookahead_steps
+            index + 2 * lookahead_steps
         ) % n
 
-        future_heading = self.track.get_heading_at(
-            future_index
-        )
-
-        if self.direction == -1:
-            future_heading += np.pi
+        future_heading = self._get_track_heading(future_index)
 
         curvature_angle = (
             future_heading - track_heading + np.pi
         ) % (2 * np.pi) - np.pi
 
-        curvature = curvature_angle / np.pi
+        normalized_curvature = curvature_angle / np.pi
 
         # Normalize speed
         normalized_speed = self.car.speed / MAX_SPEED
@@ -341,66 +323,127 @@ class RacingEnv(gym.Env):
 
             np.clip(normalized_distance, 0, 2) / 2,
 
-            curvature,
+            normalized_curvature,
 
             normalized_steering
 
         ], dtype=np.float32)
 
         return observation
+    
 
     def generate_waypoints(self, rng, num_points=None):
 
         if num_points is None:
-            num_points = int(rng.integers(7, 11))
+            num_points = int(rng.integers(25, 40))
 
-        cx, cy = TRACK_CENTER
+        margin = 150
 
-        # Randomize overall track dimensions
-        scale_x = rng.uniform(0.75, 1.05)
-        scale_y = rng.uniform(0.75, 1.05)
+        min_segment_length = 80
+        max_segment_length = 160
 
-        radius_x = TRACK_RADIUS_X * scale_x
-        radius_y = TRACK_RADIUS_Y * scale_y
+        # Minimum radius should be comfortably larger than half road width
+        min_radius = TRACK_WIDTH * 2
+        max_radius = TRACK_WIDTH * 4
 
-        # Generate evenly distributed angles
-        angles = np.linspace(
-            0,
-            2 * math.pi,
-            num_points,
-            endpoint=False
+        x = rng.uniform(
+            margin,
+            SCREEN_WIDTH - margin
         )
 
-        # Small angular variation
-        angles += rng.uniform(
-            -0.08,
-            0.08,
-            num_points
+        y = rng.uniform(
+            margin,
+            SCREEN_HEIGHT - margin
         )
 
-        angles.sort()
+        heading = rng.uniform(-0.3, 0.3)
 
-        # Randomize individual waypoint radii
-        variations = rng.uniform(
-            0.85,
-            1.15,
-            num_points
-        )
+        waypoints = [(float(x), float(y))]
 
-        waypoints = []
+        # Segment types
+        segment_types = []
 
-        margin = 100
+        while len(segment_types) < num_points - 1:
 
-        for angle, variation in zip(angles, variations):
+            segment_type = rng.choice([
+                "straight",
+                "left",
+                "left",
+                "right",
+                "right"
+            ])
 
-            x = cx + radius_x * variation * math.cos(angle)
-            y = cy + radius_y * variation * math.sin(angle)
+            segment_types.append(segment_type)
 
-            # Keep inside screen
-            x = np.clip(x, margin, SCREEN_WIDTH - margin)
-            y = np.clip(y, margin, SCREEN_HEIGHT - margin)
+        # Generate each segment
+        for segment_type in segment_types:
 
-            waypoints.append((float(x), float(y)))
+            distance = rng.uniform(
+                min_segment_length,
+                max_segment_length
+            )
+
+            if segment_type == "straight":
+
+                steps = max(2, int(distance / 30))
+
+                for _ in range(steps):
+
+                    step = distance / steps
+
+                    x += math.cos(heading) * step
+                    y += math.sin(heading) * step
+
+                    waypoints.append((x, y))
+
+            else:
+
+                radius = rng.uniform(
+                    min_radius,
+                    max_radius
+                )
+
+                # Positive = left, negative = right
+                direction = 1 if segment_type == "left" else -1
+
+                # Turn angle in radians
+                turn_angle = rng.uniform(
+                    math.radians(30),
+                    math.radians(75)
+                )
+
+                arc_length = radius * turn_angle
+
+                steps = max(
+                    3,
+                    int(arc_length / 20)
+                )
+
+                step_angle = direction * turn_angle / steps
+
+                for _ in range(steps):
+
+                    # Integrate movement along circular arc
+                    next_heading = heading + step_angle
+
+                    x += direction * radius * (
+                        math.sin(next_heading) - math.sin(heading)
+                    )
+
+                    y += direction * radius * (
+                        -math.cos(next_heading) + math.cos(heading)
+                    )
+
+                    heading = next_heading
+
+                    waypoints.append((x, y))
+
+            # Stop if approaching screen boundaries
+            if not (
+                2*margin <= x <= SCREEN_WIDTH - 2*margin
+                and 2*margin <= y <= SCREEN_HEIGHT - 2*margin
+            ):
+                break
 
         return waypoints
 

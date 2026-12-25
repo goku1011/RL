@@ -3,12 +3,14 @@ import math
 
 from config import *
 from simulator import car, track
+from simulator.environment import RacingEnv
 
 
 pygame.init()
 
 screen = pygame.display.set_mode(
-    (SCREEN_WIDTH, SCREEN_HEIGHT)
+    (SCREEN_WIDTH, SCREEN_HEIGHT),
+    pygame.RESIZABLE
 )
 
 pygame.display.set_caption(
@@ -20,7 +22,8 @@ clock = pygame.time.Clock()
 font = pygame.font.SysFont("Arial", 22)
 
 
-
+env = RacingEnv()
+waypoints = env.generate_waypoints(np.random.default_rng())
 
 # ---------------------------------
 # CREATE TRACK
@@ -28,7 +31,7 @@ font = pygame.font.SysFont("Arial", 22)
 
 track = track.Track(
     waypoints,
-    road_width=100,
+    road_width=120,
     point_spacing=5,
     samples_per_segment=50
 )

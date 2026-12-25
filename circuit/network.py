@@ -11,13 +11,15 @@ class Actor(nn.Module):
         super().__init__()
 
         self.network = nn.Sequential(
-            nn.Linear(state_dim, 64),
+            nn.Linear(state_dim, 128),
             nn.Tanh(),
-            nn.Linear(64, 64),
+            nn.Linear(128, 128),
+            nn.Tanh(),
+            nn.Linear(128, 128),
             nn.Tanh(),
         )
 
-        self.mean = nn.Linear(64, action_dim)
+        self.mean = nn.Linear(128, action_dim)
 
         self.log_std = nn.Parameter(
             torch.zeros(action_dim)
@@ -70,11 +72,13 @@ class Critic(nn.Module):
         super().__init__()
 
         self.network = nn.Sequential(
-            nn.Linear(state_dim, 64),
+            nn.Linear(state_dim, 128),
             nn.Tanh(),
-            nn.Linear(64, 64),
+            nn.Linear(128, 128),
             nn.Tanh(),
-            nn.Linear(64, 1)
+            nn.Linear(128, 128),
+            nn.Tanh(),
+            nn.Linear(128, 1)
         )
 
     def forward(self, state):
