@@ -155,8 +155,10 @@ class Track:
     # GENERATE ROAD BOUNDARIES
     # ---------------------------------
 
-
     def generate_boundaries(self):
+
+        self.left_boundary = []
+        self.right_boundary = []
 
         n = len(self.centerline)
 

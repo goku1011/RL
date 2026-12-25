@@ -2,9 +2,9 @@ import torch
 import torch.nn as nn
 from torch.distributions import Normal
 
-ACTION_LOW = [-1, 0, 0]
-ACTION_HIGH = [1, 1, 1]
-
+from config import ACTION_LOW, ACTION_HIGH
+ACTION_LOW = torch.tensor(ACTION_LOW)
+ACTION_HIGH =torch.tensor(ACTION_HIGH)
 
 class Actor(nn.Module):
     def __init__(self, state_dim, action_dim):
@@ -39,9 +39,9 @@ class Actor(nn.Module):
         y = torch.tanh(u)
 
         # Scale to environment action bounds
-        actions = ACTION_LOW + (
+        actions = ACTION_LOW.to(y.device) + (
             (y + 1.0) / 2.0
-        ) * (ACTION_HIGH - ACTION_LOW)
+        ) * (ACTION_HIGH - ACTION_LOW).to(y.device)
 
         # Joint Gaussian log probability
         log_probs = distribution.log_prob(u).sum(dim=-1)
@@ -53,7 +53,7 @@ class Actor(nn.Module):
 
         # Action scaling correction
         scale_correction = torch.log(
-            (ACTION_HIGH - ACTION_LOW) / 2.0
+            (ACTION_HIGH - ACTION_LOW).to(y.device) / 2.0
         ).sum(dim=-1)
 
         log_probs = (

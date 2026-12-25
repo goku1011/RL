@@ -1,3 +1,5 @@
+import numpy as np
+
 # Screen settings
 SCREEN_WIDTH = 1600
 SCREEN_HEIGHT = 1100
@@ -22,23 +24,12 @@ BRAKING = 300
 MAX_STEERING_ANGLE = 0.55  # radians
 STEERING_SPEED = 2.5       # radians per second
 
+ACTION_LOW = np.array(
+    [-1.0, 0.0, 0.0],
+    dtype=np.float32
+)
 
-# ---------------------------------
-# TRACK WAYPOINTS - CIRCUITS
-# ---------------------------------
-
-# Simple
-waypoints = [
-    (350, 200),
-    (650, 150),
-    (950, 150),
-    (1250, 200),
-    (1400, 400),
-    (1400, 650),
-    (1250, 850),
-    (950, 900),
-    (650, 900),
-    (350, 850),
-    (200, 650),
-    (200, 400),
-]
+ACTION_HIGH = np.array(
+    [1.0, 1.0, 1.0],
+    dtype=np.float32
+)

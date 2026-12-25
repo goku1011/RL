@@ -2,8 +2,7 @@ import pygame
 import math
 
 from config import *
-from environment.car import Car
-from environment.track import Track
+from simulator import car, track
 
 
 pygame.init()
@@ -27,7 +26,7 @@ font = pygame.font.SysFont("Arial", 22)
 # CREATE TRACK
 # ---------------------------------
 
-track = Track(
+track = track.Track(
     waypoints,
     road_width=100,
     point_spacing=5,
@@ -48,7 +47,7 @@ print("Track length:", sum(
 # CREATE CAR
 # ---------------------------------
 
-car = Car()
+car = car.ManualCar()
 
 
 def reset_car():

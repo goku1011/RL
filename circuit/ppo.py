@@ -1,17 +1,17 @@
 import numpy as np
 import torch
 import torch.nn as nn
-from network import (
-    ACTION_HIGH,
-    ACTION_LOW
-)
+from config import ACTION_LOW, ACTION_HIGH
+
+ACTION_LOW = torch.tensor(ACTION_LOW)
+ACTION_HIGH = torch.tensor(ACTION_HIGH)
 
 # PPO Loss function
 def calculate_ppo_loss(
         actor,
         critic,
         states,
-        actions,
+        u,
         old_log_probs,
         advantages,
         returns,
@@ -21,15 +21,15 @@ def calculate_ppo_loss(
     ):
 
     distribution = actor.forward(states)
-    y = torch.tanh(actions)
-    log_probs = distribution.log_prob(actions).sum(dim=-1)
+    y = torch.tanh(u)
+    log_probs = distribution.log_prob(u).sum(dim=-1)
 
     tanh_correction = torch.log(
         1 - y.pow(2) + 1e-6
     ).sum(dim=-1)
 
     scale_correction = torch.log(
-        (ACTION_HIGH - ACTION_LOW) / 2.0
+        (ACTION_HIGH - ACTION_LOW).to(y.device) / 2.0
     ).sum(dim=-1)
 
     log_probs = (
@@ -114,6 +114,82 @@ def calculate_gae(
 def collect_rollout(
         env,
         actor,
+        critic,
+        steps=2048,
         device="cpu"
     ):
-    return
+
+    buffer = {
+        "states": [],
+        "u": [],
+        "rewards": [],
+        "values": [],
+        "next_values": [],
+        "log_probs": [],
+        "terminated": [],
+        "truncated": [],
+        "success": [],
+        "episode_id": [],
+    }
+
+    state, info = env.reset()
+
+    episode_id = 0
+
+    for _ in range(steps):
+
+        state_tensor = torch.as_tensor(
+            state,
+            dtype=torch.float32,
+            device=device
+        )
+
+        if state_tensor.ndim == 1:
+            state_tensor = state_tensor.unsqueeze(0)
+
+        with torch.no_grad():
+            action, log_prob, u = actor.get_action(
+                state_tensor,
+            )
+            value = critic(state_tensor)
+
+        next_state, reward, terminated, truncated, info = (
+            env.step(action.detach().cpu().numpy())
+        )
+
+        next_tensor = torch.as_tensor(
+            next_state,
+            dtype=torch.float32,
+            device=device
+        )
+
+        if next_tensor.ndim == 1:
+            next_tensor = next_tensor.unsqueeze(0)
+
+        with torch.no_grad():
+
+            if terminated:
+                next_value = 0.0
+
+            else:
+                next_value = critic(next_tensor).item()
+
+        buffer["states"].append(state)
+        buffer["u"].append(u.detach())
+        buffer["rewards"].append(reward)
+        buffer["values"].append(value.item())
+        buffer["next_values"].append(next_value)
+        buffer["log_probs"].append(log_prob.item())
+
+        buffer["terminated"].append(terminated)
+        buffer["truncated"].append(truncated)
+        buffer["success"].append(info.get("success", False))
+        buffer["episode_id"].append(episode_id)
+
+        state = next_state
+
+        if terminated or truncated:
+            episode_id += 1
+            state, info = env.reset()
+
+    return buffer
