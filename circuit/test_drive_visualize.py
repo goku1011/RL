@@ -336,6 +336,18 @@ def main():
         # Draw car
         env.car.draw(screen)
 
+        # Draw obstacles
+        for obstacle in env.obstacles:
+
+            position = obstacle["position"]
+
+            pygame.draw.circle(
+                screen,
+                (255, 0, 0),
+                (int(position[0]), int(position[1])),
+                int(obstacle["radius"])
+            )
+
         # Draw dashboard
         draw_dashboard(
             screen,

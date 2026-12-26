@@ -25,6 +25,7 @@ class Car:
         self.speed = 0.0
         self.steering_angle = 0.0
         self.acceleration = 0.0
+        self.radius = WHEELBASE
 
     def update(self, dt, keys):
         return

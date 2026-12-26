@@ -30,7 +30,7 @@ class RacingEnv(gym.Env):
         self.observation_space = spaces.Box(
             low=-1.0,
             high=1.0,
-            shape=(7,),
+            shape=(10,),
             dtype=np.float32
         )
 
@@ -41,13 +41,19 @@ class RacingEnv(gym.Env):
         self.current_index = 0
         self.previous_index = 0
         self.total_progress = 0.0
+        self.previous_track_progress = 0.0
+        self.track_progress = 0.0
+
         self.episode_steps = 0
         self.max_episode_steps = 3000
         self.previous_distance = 0.0
         self.lookahead_distance = 100.0
 
-        # Generate circuit only once
-        # self.generate_new_track()
+        # Introduce obstacles
+        self.num_obstacles = 0
+        self.obstacles = []
+        self.obstacle_radius = 15.0
+        self.obstacle_min_spacing = 200.0
 
     def _get_track_heading(self, index):
 
@@ -60,6 +66,11 @@ class RacingEnv(gym.Env):
 
         self.rng = self.np_random
         self.generate_new_track()
+
+        self.num_obstacles = int(
+            self.rng.choice([0, 1, 2])
+        )
+        self.generate_obstacles()
 
         self.start_index = 0
 
@@ -78,13 +89,29 @@ class RacingEnv(gym.Env):
             heading=start_heading
         )
 
-        # Reset episode variables
-        self.current_index = self.start_index
-        self.previous_index = self.start_index
+        # Initialize continuous progress tracking
+        self.current_index = 0
+        self.previous_index = 0
 
         self.total_progress = 0.0
+
         self.episode_steps = 0
-        self.previous_distance = 0.0
+
+        self.previous_track_progress = 0.0
+        self.track_progress = 0.0
+
+        initial_progress, _, initial_segment, _ = (
+            self.track.project_position(
+                (self.car.x, self.car.y),
+                previous_segment=None
+            )
+        )
+
+        self.previous_track_progress = initial_progress
+        self.track_progress = initial_progress
+
+        self.current_index = initial_segment
+        self.previous_index = initial_segment
 
         observation = self._get_observation()
 
@@ -135,40 +162,46 @@ class RacingEnv(gym.Env):
             brake
         )
 
-        # 3. Find nearest centerline waypoint
-        current_index = self._find_nearest_index()
-
-        n = len(self.track.centerline)
-
-        # 4. Calculate direction-aware progress
-        # index_difference = (
-        #     current_index - self.previous_index + n // 2
-        # ) % n - n // 2
-
-        index_difference = current_index - self.previous_index
-
-        if index_difference > n / 2:
-            index_difference -= n
-
-        elif index_difference < -n / 2:
-            index_difference += n
-
-        progress = (
-            index_difference
-            * self.track.point_spacing
+        # 3. Project car onto track centerline
+        current_progress, lateral_error, current_index, _ = (
+            self.track.project_position(
+                (self.car.x, self.car.y),
+                previous_segment=self.previous_index,
+                search_window=15
+            )
         )
 
+        progress = (
+            current_progress - self.previous_track_progress
+        )
+
+        # Reject implausible progress jumps
+        max_progress_per_step = MAX_SPEED * self.dt * 2.0
+
+        progress = np.clip(
+            progress,
+            -max_progress_per_step,
+            max_progress_per_step
+        )
+
+        # Accumulate progress
         self.total_progress += progress
 
+        # Store ACTUAL projected position, not clipped progress
+        self.previous_track_progress = current_progress
+        self.track_progress = current_progress
+
+        # Update segment index
         self.previous_index = current_index
         self.current_index = current_index
 
-        # 5. Check collision
+        # 4. Check collision
         on_track = self.track.is_on_track(
             (self.car.x, self.car.y)
         )
+        obstacle_collision = self.check_obstacle_collision()
 
-        # 6. Calculate reward
+        # 5. Calculate reward
         reward = 0.0
 
         # Reward forward progress
@@ -176,31 +209,42 @@ class RacingEnv(gym.Env):
 
         observation = self._get_observation()
 
-        # Penalize excessive lateral deviation
+        # Penalize excessive lateral deviation, dynamic threshold with obstacle
         lateral_error = abs(observation[2])
-        reward -= 0.05 * lateral_error
+        reward -= 0.15 * lateral_error
 
         # Penalize heading error
         heading_error = abs(observation[1])
-        reward -= 0.05 * heading_error
+        reward -= 0.10 * heading_error
 
         # Simultaneous throttle and braking
         reward -= 0.05 * min(throttle, brake)
 
-        # 7. Episode termination
+        # Penalize excessive steering
+        normalized_steering = abs(observation[6])
+        reward -= 0.01 * abs(normalized_steering)
+
+        reward += self.calculate_obstacle_avoidance_reward(
+            observation
+        )
+        reward += self.calculate_obstacle_speed_reward(
+            observation
+        )
+
+        # 6. Episode termination
         terminated = False
         truncated = False
 
         if not on_track:
-
             reward -= 10.0
             terminated = True
 
+        if obstacle_collision:
+            reward -= 20.0
+            terminated = True
+
         # Complete one lap
-        track_length = (
-            len(self.track.centerline)
-            * self.track.point_spacing
-        )
+        track_length = self.track.track_length
 
         if self.total_progress >= track_length:
 
@@ -216,6 +260,7 @@ class RacingEnv(gym.Env):
             "progress": self.total_progress,
             "speed": self.car.speed,
             "on_track": on_track,
+            "obstacle_collision": obstacle_collision,
             "lap_completed": self.total_progress >= track_length,
             "success": self.total_progress >= track_length
         }
@@ -311,6 +356,10 @@ class RacingEnv(gym.Env):
             self.car.steering_angle / MAX_STEERING_ANGLE
         )
 
+        obstacle_distance, obstacle_angle, obstacle_lateral = (
+            self.get_nearest_obstacle()
+        )
+
         observation = np.array([
 
             normalized_speed,
@@ -325,46 +374,43 @@ class RacingEnv(gym.Env):
 
             normalized_curvature,
 
-            normalized_steering
+            normalized_steering,
+
+            obstacle_distance,
+
+            obstacle_angle,
+
+            obstacle_lateral
 
         ], dtype=np.float32)
 
         return observation
     
-
     def generate_waypoints(self, rng, num_points=None):
 
         if num_points is None:
             num_points = int(rng.integers(25, 40))
+
+        num_points = max(5, num_points)
 
         margin = 150
 
         min_segment_length = 80
         max_segment_length = 160
 
-        # Minimum radius should be comfortably larger than half road width
         min_radius = TRACK_WIDTH * 2
         max_radius = TRACK_WIDTH * 4
 
-        x = rng.uniform(
-            margin,
-            SCREEN_WIDTH - margin
-        )
-
-        y = rng.uniform(
-            margin,
-            SCREEN_HEIGHT - margin
-        )
+        x = rng.uniform(margin, SCREEN_WIDTH - margin)
+        y = rng.uniform(margin, SCREEN_HEIGHT - margin)
 
         heading = rng.uniform(-0.3, 0.3)
 
         waypoints = [(float(x), float(y))]
 
-        # Segment types
         segment_types = []
 
         while len(segment_types) < num_points - 1:
-
             segment_type = rng.choice([
                 "straight",
                 "left",
@@ -375,7 +421,6 @@ class RacingEnv(gym.Env):
 
             segment_types.append(segment_type)
 
-        # Generate each segment
         for segment_type in segment_types:
 
             distance = rng.uniform(
@@ -394,19 +439,14 @@ class RacingEnv(gym.Env):
                     x += math.cos(heading) * step
                     y += math.sin(heading) * step
 
-                    waypoints.append((x, y))
+                    waypoints.append((float(x), float(y)))
 
             else:
 
-                radius = rng.uniform(
-                    min_radius,
-                    max_radius
-                )
+                radius = rng.uniform(min_radius, max_radius)
 
-                # Positive = left, negative = right
                 direction = 1 if segment_type == "left" else -1
 
-                # Turn angle in radians
                 turn_angle = rng.uniform(
                     math.radians(30),
                     math.radians(75)
@@ -414,16 +454,12 @@ class RacingEnv(gym.Env):
 
                 arc_length = radius * turn_angle
 
-                steps = max(
-                    3,
-                    int(arc_length / 20)
-                )
+                steps = max(3, int(arc_length / 20))
 
                 step_angle = direction * turn_angle / steps
 
                 for _ in range(steps):
 
-                    # Integrate movement along circular arc
                     next_heading = heading + step_angle
 
                     x += direction * radius * (
@@ -436,12 +472,16 @@ class RacingEnv(gym.Env):
 
                     heading = next_heading
 
-                    waypoints.append((x, y))
+                    waypoints.append((float(x), float(y)))
 
-            # Stop if approaching screen boundaries
-            if not (
-                2*margin <= x <= SCREEN_WIDTH - 2*margin
-                and 2*margin <= y <= SCREEN_HEIGHT - 2*margin
+            # Stop if approaching screen boundaries,
+            # but only after generating at least 5 waypoints.
+            if (
+                len(waypoints) >= 5
+                and not (
+                    2 * margin <= x <= SCREEN_WIDTH - 2 * margin
+                    and 2 * margin <= y <= SCREEN_HEIGHT - 2 * margin
+                )
             ):
                 break
 
@@ -454,4 +494,260 @@ class RacingEnv(gym.Env):
         self.track = Track(
             waypoints=waypoints,
             road_width=TRACK_WIDTH
+        )
+
+
+
+
+    # Adding Obstacles
+    def generate_obstacles(self):
+
+        self.obstacles = []
+
+        n = len(self.track.centerline)
+
+        selected_indices = []
+
+        attempts = 0
+        max_attempts = 5
+
+        while (
+            len(selected_indices) < self.num_obstacles
+            and attempts < max_attempts
+        ):
+
+            attempts += 1
+
+            index = int(
+                self.rng.integers(0, n)
+            )
+
+            # Avoid placing obstacles near the starting position
+            if index < 30:
+                continue
+
+            # Check spacing between obstacles
+            valid = True
+
+            for previous_index in selected_indices:
+
+                distance = abs(index - previous_index)
+
+                distance = min(distance, n - distance)
+
+                physical_distance = (
+                    distance * self.track.point_spacing
+                )
+
+                if physical_distance < self.obstacle_min_spacing:
+
+                    valid = False
+                    break
+
+            if not valid:
+                continue
+
+            selected_indices.append(index)
+
+            # Centerline position
+            center = np.array(
+                self.track.centerline[index],
+                dtype=np.float32
+            )
+
+            # Track heading
+            heading = self.track.get_heading_at(index)
+
+            # Random lateral displacement
+            lateral_offset = self.rng.uniform(
+                -self.track.half_width * 0.45,
+                self.track.half_width * 0.45
+            )
+
+            # Perpendicular direction
+            perpendicular = np.array([
+                -math.sin(heading),
+                math.cos(heading)
+            ])
+
+            position = (
+                center + perpendicular * lateral_offset
+            )
+
+            self.obstacles.append({
+
+                "position": position,
+                "radius": self.obstacle_radius,
+                "index": index
+            })
+
+    def check_obstacle_collision(self):
+
+        car_position = np.array([
+            self.car.x,
+            self.car.y
+        ])
+
+        for obstacle in self.obstacles:
+
+            obstacle_position = obstacle["position"]
+
+            distance = np.linalg.norm(
+                car_position - obstacle_position
+            )
+
+            collision_distance = (
+                obstacle["radius"] + self.car.radius
+            )
+
+            if distance < collision_distance:
+
+                return True
+
+        return False
+
+    def calculate_obstacle_avoidance_reward(self, observation):
+
+        obstacle_distance = observation[7]
+        obstacle_lateral = observation[9]
+
+        car_lateral = observation[2]
+
+        # Only activate when obstacle is relatively close
+        detection_distance = 0.3
+
+        if obstacle_distance > detection_distance:
+            return 0.0
+
+        # Distance between car and obstacle laterally
+        lateral_separation = abs(
+            car_lateral - obstacle_lateral
+        )
+
+        # Desired lateral separation
+        safe_distance = 0.5
+
+        penalty = max(
+            0.0,
+            safe_distance - lateral_separation
+        )
+
+        # Stronger penalty as obstacle approaches
+        proximity = 1.0 - (
+            obstacle_distance / detection_distance
+        )
+
+        return -5.0 * penalty * proximity
+
+
+    def calculate_obstacle_speed_reward(self, observation):
+
+        speed = observation[0]  # Normalized speed
+        obstacle_distance = observation[7]
+
+        # Only penalize speed when obstacle is approaching
+        detection_distance = 0.3
+
+        if obstacle_distance >= detection_distance:
+            return 0.0
+
+        # Target speed decreases as obstacle gets closer
+        target_speed = 0.35 + (
+            0.65 * obstacle_distance / detection_distance
+        )
+
+        speed_error = max(
+            0.0,
+            speed - target_speed
+        )
+
+        return -2.0 * speed_error**2
+
+    def get_nearest_obstacle(self):
+
+        car_position = np.array([
+            self.car.x,
+            self.car.y
+        ])
+
+        nearest_distance = float("inf")
+        nearest_obstacle = None
+
+        for obstacle in self.obstacles:
+
+            position = obstacle["position"]
+
+            distance = np.linalg.norm(
+                position - car_position
+            )
+
+            if distance < nearest_distance:
+                nearest_distance = distance
+                nearest_obstacle = obstacle
+
+        if nearest_obstacle is None:
+
+            return 1.0, 0.0, 0.0
+
+        obstacle_position = nearest_obstacle["position"]
+
+        dx = obstacle_position[0] - self.car.x
+        dy = obstacle_position[1] - self.car.y
+
+        # Relative angle
+        angle = math.atan2(dy, dx) - self.car.heading
+
+        angle = (
+            angle + np.pi
+        ) % (2 * np.pi) - np.pi
+
+        # Distance normalization
+        normalized_distance = np.clip(
+            nearest_distance / 300.0,
+            0.0,
+            1.0
+        )
+
+        # Project obstacle onto the track centerline
+        _, _, obstacle_index, _ = self.track.project_position(
+            obstacle_position,
+            previous_segment=None,
+            search_window=None
+        )
+
+        # Get track point nearest to obstacle
+        obstacle_track_point = np.array(
+            self.track.centerline[obstacle_index]
+        )
+
+        # Get track heading at obstacle location
+        obstacle_track_heading = self._get_track_heading(
+            obstacle_index
+        )
+
+        # Calculate obstacle displacement from local centerline
+        obstacle_dx = (
+            obstacle_position[0] - obstacle_track_point[0]
+        )
+
+        obstacle_dy = (
+            obstacle_position[1] - obstacle_track_point[1]
+        )
+
+        # Lateral offset relative to local track heading
+        lateral_position = (
+            math.cos(obstacle_track_heading) * obstacle_dy
+            - math.sin(obstacle_track_heading) * obstacle_dx
+        )
+
+        normalized_lateral = np.clip(
+            lateral_position / self.track.half_width,
+            -1.0,
+            1.0
+        )
+
+        return (
+            normalized_distance,
+            angle / np.pi,
+            normalized_lateral
         )

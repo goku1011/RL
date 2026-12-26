@@ -24,9 +24,9 @@ CAR_WIDTH = 16
 WHEELBASE = 24
 
 # Vehicle physics
-MAX_SPEED = 400       # pixels per second
-ACCELERATION = 300
-BRAKING = 200
+MAX_SPEED = 300       # pixels per second
+ACCELERATION = 200
+BRAKING = 100
 
 MAX_STEERING_ANGLE = 0.55  # radians
 STEERING_SPEED = 2.5       # radians per second

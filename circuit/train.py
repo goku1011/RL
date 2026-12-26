@@ -34,7 +34,7 @@ critic = Critic(
 
 actor_optimizer = torch.optim.Adam(
     actor.parameters(),
-    lr=3e-4
+    lr=2e-4
 )
 
 critic_optimizer = torch.optim.Adam(
@@ -44,10 +44,9 @@ critic_optimizer = torch.optim.Adam(
 
 
 # Hyperparameters
-TOTAL_ITERATIONS = 400
-ROLLOUT_LAPS = 4
-EPOCHS = 8
-BATCH_SIZE = 128
+TOTAL_ITERATIONS = 800
+EPOCHS = 4
+BATCH_SIZE = 256
 
 GAMMA = 0.99
 GAE_LAMBDA = 0.95
@@ -64,6 +63,8 @@ ROLLOUT_STEPS = int(
     * AVERAGE_STEPS_PER_POINT
 )
 
+iterations = []
+mean_rewards = []
 for iteration in range(TOTAL_ITERATIONS):
 
     buffer = collect_rollout(
@@ -74,21 +75,14 @@ for iteration in range(TOTAL_ITERATIONS):
         device=device
     )
 
-    success_count = sum(buffer["success"])
-    terminated_count = sum(buffer["terminated"])
-    truncated_count = sum(buffer["truncated"])
-    episode_count = terminated_count + truncated_count
-    success_rate = (
-        100 * success_count / episode_count
-        if episode_count > 0 else 0
-    )
-
     average_reward = np.mean(buffer["rewards"])
+    # Collect training data
+    iterations.append(iteration)
+    mean_rewards.append(average_reward)
 
     print(
         f"Iteration: {iteration} | "
-        f"Mean reward: {average_reward:.6f} | "
-        f"Success: {success_rate}"
+        f"Mean reward: {average_reward:.6f}"
     )
 
     advantages, returns = calculate_gae(
@@ -180,3 +174,32 @@ torch.save(
 )
 
 print("Model saved successfully!")
+
+
+
+
+# Plotting rewards vs iterations
+import matplotlib.pyplot as plt
+
+plt.figure(figsize=(12, 6))
+
+plt.plot(
+    iterations,
+    mean_rewards,
+    color="blue",
+    linewidth=1.5,
+    label="Mean Reward"
+)
+
+plt.xlabel("Iteration")
+plt.ylabel("Mean Reward")
+plt.title("PPO Training Reward")
+plt.grid(True, alpha=0.3)
+plt.legend()
+
+plt.tight_layout()
+
+plt.savefig("ppo_mean_reward.png", dpi=300)
+plt.close()
+
+print("Training reward graph saved as ppo_mean_reward.png!")

@@ -1,6 +1,7 @@
 
 import pygame
 import math
+import numpy as np
 
 from config import (
     WORLD_WIDTH, 
@@ -30,6 +31,11 @@ class Track:
         self.centerline = []
         self.left_boundary = []
         self.right_boundary = []
+
+        # Progress tracking data
+        self.segment_vectors = []
+        self.segment_lengths = []
+        self.cumulative_distances = []
 
         self.road_polygon = []
         self.collision_mask = None
@@ -315,7 +321,8 @@ class Track:
             self.left_boundary +
             self.right_boundary[::-1]
         )
-
+        
+        self.prepare_progress_data()
         self.generate_collision_mask()
 
     # ---------------------------------
@@ -441,4 +448,156 @@ class Track:
         pygame.draw.circle(
             screen, (255, 0, 0),
             tuple(map(int, self.centerline[-1])), 8
+        )
+
+    def prepare_progress_data(self):
+
+        centerline = np.asarray(
+            self.centerline,
+            dtype=np.float32
+        )
+
+        # Segment vectors
+        self.segment_vectors = (
+            centerline[1:] - centerline[:-1]
+        )
+
+        # Segment lengths
+        self.segment_lengths = np.linalg.norm(
+            self.segment_vectors,
+            axis=1
+        )
+
+        # Avoid zero-length segments
+        self.segment_lengths = np.maximum(
+            self.segment_lengths,
+            1e-8
+        )
+
+        # Cumulative distance
+        self.cumulative_distances = np.concatenate([
+            [0.0],
+            np.cumsum(self.segment_lengths)
+        ])
+
+        # Actual track length
+        self.track_length = float(
+            self.cumulative_distances[-1]
+        )
+
+    def project_position(self, position, previous_segment=None, search_window=15):
+
+        position = np.asarray(
+            position,
+            dtype=np.float32
+        )
+
+        n = len(self.segment_vectors)
+
+        # Select candidate segments
+        if previous_segment is None:
+
+            candidate_indices = np.arange(n)
+
+        else:
+
+            start = max(
+                0,
+                previous_segment - search_window
+            )
+
+            end = min(
+                n,
+                previous_segment + search_window + 1
+            )
+
+            candidate_indices = np.arange(
+                start,
+                end
+            )
+
+        # Segment start points
+        starts = np.asarray(
+            self.centerline[:-1],
+            dtype=np.float32
+        )
+
+        candidate_starts = starts[candidate_indices]
+
+        candidate_vectors = self.segment_vectors[
+            candidate_indices
+        ]
+
+        # Vector from segment start to car
+        relative = (
+            position - candidate_starts
+        )
+
+        # Projection parameter
+        t = np.sum(
+            relative * candidate_vectors,
+            axis=1
+        ) / (
+            self.segment_lengths[candidate_indices] ** 2
+        )
+
+        t = np.clip(t, 0.0, 1.0)
+
+        # Project onto segments
+        projected = (
+            candidate_starts
+            + t[:, None] * candidate_vectors
+        )
+
+        # Distance to projections
+        distances = np.linalg.norm(
+            projected - position,
+            axis=1
+        )
+
+        best_local_index = int(
+            np.argmin(distances)
+        )
+
+        segment_index = int(
+            candidate_indices[best_local_index]
+        )
+
+        projection_t = float(
+            t[best_local_index]
+        )
+
+        projected_point = projected[
+            best_local_index
+        ]
+
+        segment_vector = self.segment_vectors[
+            segment_index
+        ]
+
+        segment_length = self.segment_lengths[
+            segment_index
+        ]
+
+        # Continuous distance along track
+        progress = (
+            self.cumulative_distances[segment_index]
+            + projection_t * segment_length
+        )
+
+        # Signed lateral displacement
+        relative_position = (
+            position - projected_point
+        )
+
+        lateral_error = (
+            segment_vector[0] * relative_position[1]
+            - segment_vector[1] * relative_position[0]
+        ) / segment_length
+
+        return (
+            float(progress),
+            float(lateral_error),
+            segment_index,
+            float(distances[best_local_index])
         )
